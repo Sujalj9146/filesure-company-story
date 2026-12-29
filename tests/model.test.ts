@@ -1,0 +1,11 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { analyze,dateISO,money } from '../src/model.ts';
+const raw=JSON.parse(readFileSync(new URL('../public/filings.json',import.meta.url),'utf8'));
+test('source counts and chronological unique filings',()=>{const m=analyze(raw);assert.equal(m.rawCount,19);assert.equal(m.filings.length,18);assert.deepEqual(m.filings.map(f=>f.filed),m.filings.map(f=>f.filed).sort());assert.equal(m.filings.filter(f=>f.id==='S1081').length,1);});
+test('normalizes units, preserves losses, latest revision and missing year',()=>{const m=analyze(raw);const get=(year:string)=>m.years.find(x=>x.year===year)?.account;assert.equal(get('2016-17')?.profit,-310000);assert.equal(get('2020-21'),null);assert.equal(get('2021-22')?.id,'S1171');assert.equal(get('2021-22')?.revenue,41290000);assert.equal(get('2022-23')?.revenue,63800000);assert.equal(get('2024-25')?.revenue,112460000);assert(m.superseded.has('S1166'));});
+test('flags improbable financials without changing reported numbers; loan conflict',()=>{const m=analyze(raw);const a=m.years.find(x=>x.year==='2023-24')?.account;assert.equal(a?.revenue,891000);assert.equal(a?.suspicious,true);assert(m.flagged.has('S1190'));assert(m.flagged.has('S1102'));assert(m.issues.some(i=>i.title==='Loan dates conflict'));});
+test('preserves input, empty and malformed data gracefully',()=>{const before=JSON.stringify(raw);analyze(raw);assert.equal(JSON.stringify(raw),before);assert.deepEqual(analyze({company:'Empty',filings:[]}).years,[]);assert.throws(()=>analyze([]),/Expected/);const m=analyze({company:'Invalid',filings:[null,{id:'a',form:'Accounts',filed:'2024-02-31'}]});assert.equal(m.filings.length,0);assert.equal(m.issues.length,2);});
+test('strict date normalization and negative formatting',()=>{assert.equal(dateISO('29/10/2019'),'2019-10-29');assert.equal(dateISO('2024-02-29'),'2024-02-29');assert.equal(dateISO('2023-02-29'),null);assert.equal(money(-310000),'−₹3.1 lakh');});
+test('very long input stays bounded by fiscal range',()=>{const filings=Array.from({length:10000},(_,i)=>({id:'X'+i,form:'Annual return',filed:'2024-01-01',financial_year:'2023-24'}));assert.equal(analyze({company:'Very long',filings}).filings.length,10000);});
